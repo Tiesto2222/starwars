@@ -1,21 +1,39 @@
-# Ostrom a Citadella ellen – WebXR VR szimuláció (Meta Quest 3)
+# Ostrom a Citadella ellen – WebXR VR (Meta Quest 3)
 
-Egyetlen `index.html` fájl, Three.js + WebXR. Nincs build, nincs telepítés.
+Three.js + WebXR. Saját tervezésű gépek, állomás és GLB modellek; PBR textúrák az ambientCG-ről (CC0).
 
-## Feltöltés GitHub Pages-re
-1. GitHubon: **New repository** → pl. `citadella-vr` → **Public** → Create.
-2. **Add file → Upload files** → húzd be az `index.html`-t (és ezt a README-t) → **Commit changes**.
-3. **Settings → Pages** → *Source*: `Deploy from a branch` → *Branch*: `main` / `(root)` → **Save**.
-4. 1–2 perc múlva az oldal elérhető: `https://<felhasznalonev>.github.io/citadella-vr/`
+## Repó szerkezete
+```
+index.html
+js/main.js              – jelenet, pálya, effektek
+js/textures.js          – PBR textúra-betöltő (itt cserélhető a készlet / felbontás)
+js/stationMaterial.js   – triplanáris, ismétlődésmentes felszíni shader
+js/kitbash.js           – GLB betöltés + klaszterezett instanced LOD
+assets/models/*.glb     – 10 saját modell (LOD0/LOD1/LOD2)
+assets/textures/MetalPlates001/   – ide kerül 4 JPG (2K)
+assets/textures/Metal009/         – ide kerül 4 JPG (1K)
+tools/generate_models.py          – a GLB-k forrása (újragenerálható)
+```
 
-## Megnézés a Quest 3-on
-1. Nyisd meg a fenti címet a Quest **Browser** alkalmazásában.
-2. Várd meg, amíg a felirat „Kész!” lesz (a textúrák generálása a headseten 5–15 mp).
-3. Nyomd meg az **ENTER VR** gombot. Ülve ajánlott.
-4. A szimuláció kb. 100 másodperces, a végén elsötétül és újraindul.
+## 1. Textúrák letöltése (ambientCG, CC0)
+| Készlet | Oldal | Letöltendő csomag | Mappa a repóban |
+|---|---|---|---|
+| Állomás felszíne | https://ambientcg.com/view?id=MetalPlates001 | **2K-JPG** (.zip) | `assets/textures/MetalPlates001/` |
+| Modellek, gépek, pilótafülke | https://ambientcg.com/view?id=Metal009 | **1K-JPG** (.zip) | `assets/textures/Metal009/` |
 
-## Megjegyzések
-- A WebXR-hez HTTPS kell – a GitHub Pages ezt automatikusan biztosítja.
-- A Three.js könyvtárat CDN-ről (unpkg) tölti, ezért internetkapcsolat szükséges.
-- A hangok az első kattintásra (ENTER VR) indulnak.
-- Asztali böngészőben egérrel húzva lehet körbenézni.
+A zipből **csak ezt a 4 fájlt** másold be (a többi – Displacement, NormalDX, AO, .mtlx, .usdc, előnézet – nem kell):
+`*_Color.jpg`, `*_NormalGL.jpg`, `*_Roughness.jpg`, `*_Metalness.jpg`
+
+A fájlneveket **ne nevezd át** (pl. `MetalPlates001_2K-JPG_Color.jpg`). A program a régi névformát
+(`MetalPlates001_2K_Color.jpg`) is felismeri. Ha egy fájl hiányzik, a szimuláció elindul, és a
+betöltő felirat kiírja, melyik hiányzik.
+
+## 2. Feltöltés GitHubra
+1. Új nyilvános repó → **Add file → Upload files** → húzd be a teljes mappát (index.html, js, assets, tools).
+2. **Settings → Pages** → Branch: `main` / `(root)` → Save.
+3. Quest 3 Browser: `https://<felhasználónév>.github.io/<repó>/` → várd meg a „Kész!” feliratot → ENTER VR.
+   Ha akadozik: `https://<felhasználónév>.github.io/<repó>/?q=low`
+
+## Licenc
+- Kód és GLB modellek: saját munka, CC0.
+- Textúrák: ambientCG, CC0 (nem kötelező a forrás feltüntetése, de itt jelezzük).

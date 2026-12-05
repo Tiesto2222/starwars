@@ -1,0 +1,5 @@
+Ide másold (ambientCG – Metal Plates 001 – 2K-JPG csomagból):
+  MetalPlates001_2K-JPG_Color.jpg
+  MetalPlates001_2K-JPG_NormalGL.jpg
+  MetalPlates001_2K-JPG_Roughness.jpg
+  MetalPlates001_2K-JPG_Metalness.jpg

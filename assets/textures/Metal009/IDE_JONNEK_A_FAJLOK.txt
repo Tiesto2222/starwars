@@ -1,0 +1,5 @@
+Ide másold (ambientCG – Metal 009 – 1K-JPG csomagból):
+  Metal009_1K-JPG_Color.jpg
+  Metal009_1K-JPG_NormalGL.jpg
+  Metal009_1K-JPG_Roughness.jpg
+  Metal009_1K-JPG_Metalness.jpg
