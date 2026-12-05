@@ -1,10 +1,12 @@
 // Ostrom a Citadella ellen – WebXR VR szimuláció (Meta Quest 3)
 // Saját tervezésű gépek és állomás; PBR textúrák: ambientCG (CC0); modellek: saját GLB (CC0)
+// Hangok: saját, Web Audio API-val generált lézer- és robbanáshangok (js/audio.js)
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { loadTextureSet, withRepeat } from './textures.js';
 import { createStationMaterial } from './stationMaterial.js';
 import { loadKit, createKitMaterial, buildClusters } from './kitbash.js';
+import { LaserAudio } from './audio.js';
 
 const statusEl = document.getElementById('status');
 const setStatus = t => { statusEl.textContent = t; };
@@ -54,6 +56,21 @@ const D2R = Math.PI/180;
 const V = (x,y,z) => new THREE.Vector3(x,y,z);
 const Yaxis = V(0,1,0), Zaxis = V(0,0,1);
 const sunDir = V(0.8,0.45,0.35).normalize();
+
+/* ================= Hang ================= */
+const audio = new LaserAudio();
+const startAudio = () => audio.start();
+document.addEventListener('click', startAudio);
+renderer.xr.addEventListener('sessionstart', startAudio);
+const LP=V(0,0,0), LF=V(0,0,0), LU=V(0,0,0), LQ=new THREE.Quaternion();
+function updateListener(){
+  if(!audio.ctx) return;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(LP); cam.getWorldQuaternion(LQ);
+  LF.set(0,0,-1).applyQuaternion(LQ); LU.set(0,1,0).applyQuaternion(LQ);
+  audio.updateListener(LP, LF, LU);
+}
+const rigToWorld = p => rig.localToWorld(p.clone());
 
 /* ================= Égbolt, bolygó, sprite-ok (procedurális – nem fémfelületek) ================= */
 function makeSpaceTexture(){
@@ -140,9 +157,9 @@ function glowSprite(color, scale, opacity=1){
 function surfDir(thDeg, lat){ const th=thDeg*D2R, ph=lat/R; return V(Math.sin(ph), Math.sin(th)*Math.cos(ph), Math.cos(th)*Math.cos(ph)); }
 // helyi bázis a felszínen: X = pálya menti irány, Y = felfelé
 function surfFrame(thDeg, lat, yaw, alt=0){
-  const th=thDeg*D2R, ph=lat/R;
+  const th=thDeg*D2R;
   const up=surfDir(thDeg,lat);
-  const along=V(0, Math.cos(th), -Math.sin(th)).addScaledVector(up, -0).normalize();
+  const along=V(0, Math.cos(th), -Math.sin(th)).normalize();
   const side=new THREE.Vector3().crossVectors(along, up).normalize();
   const x=along.clone().applyAxisAngle(up,yaw), z=side.clone().applyAxisAngle(up,yaw);
   const m=new THREE.Matrix4().makeBasis(x, up, z);
@@ -203,36 +220,6 @@ function createEnemy(){
   g.visible=false; return {obj:g,glows,active:false};
 }
 
-/* ================= Hangok (WebAudio, szintetizált) ================= */
-let AC=null, master=null, engineLP=null, noiseBuf=null, lastLaser=0;
-function initAudio(){
-  if(AC){ AC.resume(); return; }
-  AC=new (window.AudioContext||window.webkitAudioContext)(); master=AC.createGain(); master.gain.value=0.8; master.connect(AC.destination);
-  noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate); const d=noiseBuf.getChannelData(0); let last=0;
-  for(let i=0;i<d.length;i++){ const w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*3.5; }
-  const src=AC.createBufferSource(); src.buffer=noiseBuf; src.loop=true;
-  engineLP=AC.createBiquadFilter(); engineLP.type='lowpass'; engineLP.frequency.value=200;
-  const eg=AC.createGain(); eg.gain.value=0.45; src.connect(engineLP).connect(eg).connect(master); src.start();
-  const o=AC.createOscillator(); o.type='sawtooth'; o.frequency.value=46; const lp=AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=260;
-  const og=AC.createGain(); og.gain.value=0.035; o.connect(lp).connect(og).connect(master); o.start();
-}
-document.addEventListener('click', initAudio);
-function sfxLaser(vol=0.5,pitch=1){
-  if(!AC||vol<0.02) return; const t=AC.currentTime; if(t-lastLaser<0.06) return; lastLaser=t;
-  const o=AC.createOscillator(); o.type='sawtooth'; const g=AC.createGain();
-  o.frequency.setValueAtTime(1500*pitch,t); o.frequency.exponentialRampToValueAtTime(170*pitch,t+0.18);
-  g.gain.setValueAtTime(0.07*vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.2);
-  o.connect(g).connect(master); o.start(t); o.stop(t+0.22);
-}
-function sfxBoom(vol=0.5,dur=1.4){
-  if(!AC||vol<0.02) return; const t=AC.currentTime;
-  const s=AC.createBufferSource(); s.buffer=noiseBuf; const f=AC.createBiquadFilter(); f.type='lowpass';
-  f.frequency.setValueAtTime(900,t); f.frequency.exponentialRampToValueAtTime(70,t+dur);
-  const g=AC.createGain(); g.gain.setValueAtTime(Math.min(1.2,vol),t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
-  s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t+dur+0.05);
-}
-const volAt = (pos) => Math.min(1, 300/Math.max(30, pos.distanceTo(rig.position)));
-
 /* ================= Lézerek és robbanások (poolok) ================= */
 const bolts=[], explosions=[];
 let boltMats;
@@ -241,7 +228,7 @@ function initPools(){
   const halo=new THREE.CylinderGeometry(0.55,0.55,10,8,1,true).rotateX(Math.PI/2);
   const mk=(c,o)=>new THREE.MeshBasicMaterial({color:c,toneMapped:false,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,opacity:o});
   boltMats={blue:[mk(0xd8f4ff,1),mk(0x2f9bff,0.4)], orange:[mk(0xffe6c0,1),mk(0xff5a10,0.45)]};
-  for(let i=0;i<140;i++){
+  for(let i=0;i<160;i++){
     const g=new THREE.Group(); const a=new THREE.Mesh(core,boltMats.blue[0]); const b=new THREE.Mesh(halo,boltMats.blue[1]);
     g.add(a,b); g.visible=false; scene.add(g);
     bolts.push({mesh:g,core:a,halo:b,vel:V(0,0,0),life:0,active:false});
@@ -277,6 +264,9 @@ const after=(t,fn)=>timers.push({t,fn});
 /* ================= Világ felépítése ================= */
 let curve, L, station, targetGroup, targetTopMesh, targetGlow, targetBands=[], targetFire, TARGET_TOP, flashLight;
 let turretPos=[], antennaPts, wingmen=[], enemies=[], cockpit, hudCtx, hudTex, radarCtx, radarTex, holo, fadeMesh, planet;
+const MUZZLES=[V(-6.62,-0.44,-1.9), V(6.62,-0.44,-1.9)];   // saját szárnyvégi lézerágyúk (rig-térben)
+const muzzleFlash=[];
+let muzzleSide=0;
 const TARGET_TH=44, TARGET_LAT=170;
 
 async function init(){
@@ -465,6 +455,12 @@ function buildCockpit(){
     const w=new THREE.Mesh(s>0?wingGeoR:wingGeoL,fighterMats.hullDS); w.position.set(0,-0.9,0.8); w.rotation.z=s*0.07; cockpit.add(w);
     add(new THREE.CylinderGeometry(0.5,0.62,3.6,14).rotateX(-Math.PI/2),fighterMats.dark,s*1.35,-0.85,3.9);
     const gl=glowSprite(0x6fb6ff,3.6); gl.position.set(s*1.35,-0.85,6.2); cockpit.add(gl);
+    // szárnyvégi lézerágyú: ház + cső + torkolattűz
+    const m=MUZZLES[s<0?0:1];
+    add(new THREE.CylinderGeometry(0.2,0.22,1.6,10).rotateX(-Math.PI/2),fighterMats.dark,m.x,m.y,1.9);
+    add(new THREE.CylinderGeometry(0.07,0.09,2.8,8).rotateX(-Math.PI/2),dark,m.x,m.y,-0.4);
+    add(new THREE.CylinderGeometry(0.11,0.11,0.25,8).rotateX(-Math.PI/2),fighterMats.dark,m.x,m.y,m.z+0.15);
+    const fl=glowSprite(0x9fdcff,2.6,0); fl.position.copy(m); cockpit.add(fl); muzzleFlash.push(fl);
   }
   const [hc,hg]=cv(1024,512); hudCtx=hg; hudTex=new THREE.CanvasTexture(hc); hudTex.colorSpace=THREE.SRGBColorSpace; hudTex.anisotropy=renderer.capabilities.getMaxAnisotropy();
   add(new THREE.PlaneGeometry(0.36,0.18),new THREE.MeshBasicMaterial({map:hudTex,toneMapped:false}),0,-0.33,-0.53,-0.55);
@@ -475,6 +471,19 @@ function buildCockpit(){
   holo.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.04,2),hm));
   const hr=new THREE.Mesh(new THREE.TorusGeometry(0.05,0.002,4,40),hm); hr.rotation.x=Math.PI/2; holo.add(hr);
   const pl=new THREE.PointLight(0x9fc0ff,1.2,2.5,2); pl.position.set(0,0.15,-0.25); cockpit.add(pl);
+}
+
+/* ---------- Saját fegyver: váltakozó bal/jobb szárnyágyú ---------- */
+// space: 'rig' – a cél a rig terében van (pl. elfogó); 'world' – világtérben (felszín, célpont)
+function playerFire(space, aim, shots=3, gap=0.11){
+  for(let j=0;j<shots;j++) after(j*gap, ()=>{
+    const i=muzzleSide; muzzleSide=1-muzzleSide;
+    const m=MUZZLES[i];
+    if(space==='rig') spawnBolt(rig, m, aim, 1500, 'blue', 1.1, 2);
+    else spawnBolt(scene, rigToWorld(m), aim, 1500, 'blue', 1.1, 2);
+    muzzleFlash[i].material.opacity=1;
+    audio.laser('player');
+  });
 }
 
 /* ================= Állapot / futás ================= */
@@ -509,9 +518,9 @@ function destroyTarget(){
   S.targetDone=true;
   const top=TARGET_TOP.clone(), mid=targetGroup.localToWorld(V(0,90,0));
   boom(scene,top,650,2.6); after(0.25,()=>boom(scene,mid,320,2));
-  for(let i=0;i<7;i++) after(0.3+i*0.3,()=>{ const p=top.clone().add(V(rr(-120,120),rr(-140,60),rr(-120,120))); boom(scene,p,rr(80,180),1.6); sfxBoom(volAt(p)*0.8,1.2); });
+  for(let i=0;i<7;i++) after(0.3+i*0.3,()=>{ const p=top.clone().add(V(rr(-120,120),rr(-140,60),rr(-120,120))); boom(scene,p,rr(80,180),1.6); audio.boom(p,0.9,1.2); });
   targetTopMesh.visible=false; targetGlow.visible=false; targetBands.forEach(b=>b.visible=false);
-  flashLight.position.copy(top); S.flash=1; sfxBoom(1.3,3.2);
+  flashLight.position.copy(top); S.flash=1; audio.boom(null,1.3,3.2);
 }
 
 function update(dt){
@@ -526,6 +535,7 @@ function update(dt){
   if(S.first){ rig.quaternion.copy(Q); S.first=false; } else rig.quaternion.slerp(Q,1-Math.exp(-2.5*dt));
   rig.updateMatrixWorld(true);
   FWD.set(0,0,-1).applyQuaternion(rig.quaternion); RIGHT.set(1,0,0).applyQuaternion(rig.quaternion); RUP.set(0,1,0).applyQuaternion(rig.quaternion);
+  updateListener();
 
   const endZone=S.s>L-S.speed*3;
   S.fade=endZone?Math.min(1,S.fade+dt/2.5):Math.max(0,S.fade-dt/2.5);
@@ -538,6 +548,7 @@ function update(dt){
     wm.obj.position.set(b.x+Math.sin(T*0.5+i*2)*3,b.y+Math.sin(T*0.8+i)*1.6,b.z+Math.sin(T*0.33+i*1.3)*4);
     wm.obj.rotation.z=Math.sin(T*0.6+i)*0.12; wm.glows.forEach(g=>g.scale.setScalar(3.6*(0.9+0.1*Math.random()))); });
 
+  // ---- ellenséges elfogók ----
   S.enemyCD-=dt;
   if(S.alt<15000&&S.alt>1600&&!S.targetDone&&S.enemyCD<=0){ spawnEnemy(); S.enemyCD=rr(3.5,5.5); }
   for(const e of enemies){ if(!e.active) continue;
@@ -547,39 +558,51 @@ function update(dt){
     e.glows.forEach(g=>g.scale.setScalar(4.5*(0.85+0.15*Math.random())));
     e.fireCD-=dt;
     if(k>0.15&&k<0.55&&e.fireCD<=0){ e.fireCD=0.28;
-      spawnBolt(rig,e.pos,V(rr(-25,25),rr(-12,15),10),1100,'orange',1,2.5); sfxLaser(0.45,0.7); }
+      spawnBolt(rig,e.pos,V(rr(-25,25),rr(-12,15),10),1100,'orange',1,2.5);
+      audio.laser('enemy', rigToWorld(e.pos)); }                       // abból az irányból szól, ahonnan lő
     if(e.kill&&!e.shot&&k>0.3){ e.shot=true; const tt=(0.5-k)*e.dur; const aim=bezier(e,0.5,V(0,0,0));
-      for(let i=0;i<2;i++) for(let j=0;j<3;j++) after(j*0.12+i*0.06,()=>{ const from=wingmen[i].obj.position.clone(); spawnBolt(rig,from,aim,Math.max(700,from.distanceTo(aim)/Math.max(0.2,tt-j*0.12)),'blue',1,2); sfxLaser(0.6,1); });
-      after(tt,()=>{ if(!e.active) return; boom(rig,e.pos.clone(),32,1.1); sfxBoom(0.8,1.6); e.active=false; e.obj.visible=false; S.kills++; });
+      for(let i=0;i<2;i++) for(let j=0;j<3;j++) after(j*0.12+i*0.06,()=>{ const from=wingmen[i].obj.position.clone(); spawnBolt(rig,from,aim,Math.max(700,from.distanceTo(aim)/Math.max(0.2,tt-j*0.12)),'blue',1,2); audio.laser('ally', rigToWorld(from)); });
+      after(Math.max(0,tt-0.45), ()=>playerFire('rig', aim, 3, 0.1));      // a saját gép is rálő
+      after(tt,()=>{ if(!e.active) return; boom(rig,e.pos.clone(),32,1.1); audio.boom(rigToWorld(e.pos),0.9,1.6); e.active=false; e.obj.visible=false; S.kills++; });
     }
   }
 
+  // ---- légvédelmi tűz ----
   S.flakCD-=dt;
   if(S.alt>700&&S.alt<9000&&!S.targetDone&&S.flakCD<=0){ S.flakCD=rr(0.2,0.55);
     const p=rig.position.clone().addScaledVector(FWD,rr(350,1400)).addScaledVector(RIGHT,rr(-300,300)).addScaledVector(RUP,rr(-150,260));
-    boom(scene,p,rr(25,55),0.8); sfxBoom(volAt(p)*0.6,0.9); }
+    boom(scene,p,rr(25,55),0.8); audio.boom(p,0.7,0.9); }
 
+  // ---- felszíni lövegek ----
   S.turretCD-=dt;
   if(S.alt<1500&&S.turretCD<=0){ S.turretCD=S.alt<700?(S.targetDone?0.3:0.12):0.35;
     const t=pickTurret(120,S.alt<700?1400:2500,700);
     if(t){ const aim=rig.position.clone().addScaledVector(FWD,rr(30,140)).add(V(rr(-1,1),rr(-1,1),rr(-1,1)).normalize().multiplyScalar(rr(15,45)));
-      spawnBolt(scene,t,aim,700,'orange',2.2,3); spawnExplosion(scene,t,9,0.2); sfxLaser(volAt(t)*0.7,0.55); } }
+      spawnBolt(scene,t,aim,700,'orange',2.2,3); spawnExplosion(scene,t,9,0.2); audio.laser('turret', t); } }
 
+  // ---- felszíni csapások (felváltva a kísérők és a saját gép) ----
   S.groundCD-=dt;
   if(S.alt<500&&!S.attackStarted&&S.groundCD<=0){ S.groundCD=1.1;
     const t=pickTurret(350,900,300);
-    if(t){ const i=ri(3); for(let j=0;j<2;j++) after(j*0.09,()=>{ const from=wingWorld(i); spawnBolt(scene,from,t,1300,'blue',1.4,2); sfxLaser(0.5,1.1); });
-      const tt=wingWorld(i).distanceTo(t)/1300; after(tt+0.09,()=>{ boom(scene,t.clone(),rr(18,32),1.2); sfxBoom(volAt(t)*0.7,1.2); }); } }
+    if(t){
+      let tt;
+      if(rand()<0.4){ playerFire('world', t.clone(), 3, 0.1); tt=rig.position.distanceTo(t)/1500+0.2; }
+      else { const i=ri(3); for(let j=0;j<2;j++) after(j*0.09,()=>{ const from=wingWorld(i); spawnBolt(scene,from,t,1300,'blue',1.4,2); audio.laser('ally', from); });
+        tt=wingWorld(i).distanceTo(t)/1300+0.09; }
+      const hit=t.clone(); after(tt,()=>{ boom(scene,hit,rr(18,32),1.2); audio.boom(hit,0.8,1.2); }); } }
 
+  // ---- fő célpont ----
   const dT=rig.position.distanceTo(TARGET_TOP);
   if(!S.attackStarted&&dT<900){ S.attackStarted=true;
     for(let i=0;i<3;i++) for(let j=0;j<4;j++) after(j*0.2+i*0.1,()=>{ const from=wingWorld(i); const to=TARGET_TOP.clone().add(V(rr(-10,10),rr(-10,10),rr(-10,10)));
-      spawnBolt(scene,from,to,1400,'blue',1.6,2); sfxLaser(0.7,1); after(from.distanceTo(to)/1400,()=>spawnExplosion(scene,to,rr(25,45),0.4)); });
+      spawnBolt(scene,from,to,1400,'blue',1.6,2); audio.laser('ally', from); after(from.distanceTo(to)/1400,()=>spawnExplosion(scene,to,rr(25,45),0.4)); });
+    playerFire('world', TARGET_TOP.clone(), 6, 0.12);
     after(1.7,destroyTarget); }
   targetGlow.material.opacity=0.75+0.25*Math.sin(T*6);
   if(S.targetDone) targetFire.material.opacity=0.6+0.4*Math.random();
 
   S.flash=Math.max(0,S.flash-dt*0.5); flashLight.intensity=S.flash*S.flash*60;
+  for(const f of muzzleFlash) f.material.opacity=Math.max(0,f.material.opacity-dt*14);
 
   for(const b of bolts){ if(!b.active) continue; b.mesh.position.addScaledVector(b.vel,dt); b.life-=dt; if(b.life<=0){ b.active=false; b.mesh.visible=false; } }
   for(const e of explosions){ if(!e.active) continue; e.age+=dt; const k=e.age/e.life;
@@ -590,7 +613,7 @@ function update(dt){
 
   if(antennaPts) antennaPts.material.opacity=Math.sin(T*3.2)>0.55?1:0.12;
   holo.rotation.y+=dt*0.8; planet.rotation.y+=dt*0.004;
-  if(AC&&engineLP) engineLP.frequency.value=150+S.speed*0.25;
+  audio.setEngine(S.speed);
 
   S.hudT-=dt; if(S.hudT<=0){ S.hudT=0.15; drawHUD(dT); drawRadar(); }
   if(!renderer.xr.isPresenting) camera.rotation.set(look.pitch,look.yaw,0,'YXZ');
